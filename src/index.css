@@ -1,0 +1,101 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---- Design tokens (RGB triplets so Tailwind can apply opacity) ------------ */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --page: 249 249 247;
+  --surface: 252 252 251;
+  --surface-2: 241 240 236;
+  --line: 225 224 217;
+  --line-strong: 195 194 183;
+  --fg: 11 11 11;
+  --fg-2: 82 81 78;
+  --fg-3: 107 105 99;
+  --ring: 37 106 191;
+  --accent: 37 106 191;
+  --accent-hover: 24 79 149;
+  --on-accent: 255 255 255;
+  --good: 0 99 0;
+  --bad: 184 38 38;
+  --warn: 138 90 0;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: 13 13 13;
+  --surface: 26 26 25;
+  --surface-2: 36 36 34;
+  --line: 44 44 42;
+  --line-strong: 70 70 66;
+  --fg: 240 239 236;
+  --fg-2: 195 194 183;
+  --fg-3: 150 148 142;
+  --ring: 99 165 245;
+  --accent: 37 106 191;
+  --accent-hover: 42 120 214;
+  --on-accent: 255 255 255;
+  --good: 52 199 52;
+  --bad: 230 103 103;
+  --warn: 250 178 25;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+body {
+  @apply bg-page font-sans text-fg antialiased;
+}
+
+/* Visible keyboard focus everywhere (3:1 against both surfaces). */
+:focus-visible {
+  outline: 2px solid rgb(var(--ring));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.skeleton {
+  background: linear-gradient(90deg, rgb(var(--surface-2)) 25%, rgb(var(--line)) 37%, rgb(var(--surface-2)) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.4s ease infinite;
+  border-radius: 6px;
+}
+@keyframes shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* ---- Leaflet ---------------------------------------------------------------- */
+.leaflet-container {
+  height: 100%;
+  width: 100%;
+  background: rgb(var(--surface-2));
+  font-family: inherit;
+}
+:root[data-theme='dark'] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9);
+}
+.leaflet-popup-content-wrapper,
+.leaflet-tooltip {
+  background: rgb(var(--surface));
+  color: rgb(var(--fg));
+  border: 1px solid rgb(var(--line));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+}
+.leaflet-popup-tip { background: rgb(var(--surface)); }
+.leaflet-tooltip-top:before { border-top-color: rgb(var(--line)); }
+.leaflet-popup-content { margin: 12px 14px; font-size: 12px; line-height: 1.5; }
+
+/* Recharts: ours own focus handling, and axis text on a text token. */
+.recharts-wrapper:focus,
+.recharts-surface:focus { outline: none; }
+.recharts-text { fill: rgb(var(--fg-2)); }
+
+.tabular { font-variant-numeric: tabular-nums; }
