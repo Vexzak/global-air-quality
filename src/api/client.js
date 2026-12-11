@@ -1,5 +1,8 @@
 /** Thin client for the backend API (proxied to :3001 in dev, same origin in production). */
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const apiUrl = (path) => `${API_BASE}/api${path}`;
+
 async function parse(response) {
   let body = null;
   try {
@@ -41,23 +44,23 @@ const json = (body, extra = {}) => ({
 
 /** POST an analytics request, e.g. post('/overview', { filters }). */
 export function post(path, body, signal) {
-  return call(`/api${path}`, json(body, { signal }));
+  return call(apiUrl(path), json(body, { signal }));
 }
 
-export const getDataset = () => call('/api/dataset');
+export const getDataset = () => call(apiUrl('/dataset'));
 
 /* ---- staged uploads -------------------------------------------------------- */
 
 export const stageUpload = (file) =>
-  call(`/api/uploads?filename=${encodeURIComponent(file.name)}`, {
+  call(`${apiUrl('/uploads')}?filename=${encodeURIComponent(file.name)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'text/csv' },
     body: file,
   });
-export const getProblems = (token, offset = 0, limit = 50) => call(`/api/uploads/${token}/problems?offset=${offset}&limit=${limit}`);
-export const saveEdits = (token, payload) => call(`/api/uploads/${token}/edits`, json(payload));
-export const commitUpload = (token, options) => call(`/api/uploads/${token}/commit`, json(options));
-export const cancelUpload = (token) => call(`/api/uploads/${token}`, { method: 'DELETE' }).catch(() => null);
+export const getProblems = (token, offset = 0, limit = 50) => call(apiUrl(`/uploads/${token}/problems?offset=${offset}&limit=${limit}`));
+export const saveEdits = (token, payload) => call(apiUrl(`/uploads/${token}/edits`), json(payload));
+export const commitUpload = (token, options) => call(apiUrl(`/uploads/${token}/commit`), json(options));
+export const cancelUpload = (token) => call(apiUrl(`/uploads/${token}`), { method: 'DELETE' }).catch(() => null);
 
 /** Download URL for the filtered records as CSV. */
-export const exportUrl = (filters) => `/api/export?filters=${encodeURIComponent(JSON.stringify(filters || {}))}`;
+export const exportUrl = (filters) => `${apiUrl('/export')}?filters=${encodeURIComponent(JSON.stringify(filters || {}))}`;

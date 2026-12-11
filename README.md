@@ -31,6 +31,15 @@ npm run build && npm start     # http://localhost:3001
 Requires Node 22.13+ (the one-time SQLite migration reads the local database
 with the built-in `node:sqlite`).
 
+## Deploying the frontend on Vercel
+
+Vercel's Vite deployment serves the frontend files; it does not run the
+Express API in `server/index.js`. Host this Node API on a separate Node web
+service connected to the same Supabase database. Set `DATABASE_URL` and
+`WEB_ORIGIN` on that service. Set `VITE_API_BASE_URL` in Vercel to the API's
+public origin (without `/api`), then redeploy the frontend. The Vercel site
+origin in `WEB_ORIGIN` must exactly match the deployed site's origin.
+
 ## What is in the dashboard
 
 | Tab | What it does |
