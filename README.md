@@ -12,8 +12,8 @@ npm install
 
 Before running, copy `.env.example` to `.env` and set `DATABASE_URL` to the
 PostgreSQL connection string from the Supabase project. Keep `.env` private.
-The server creates its tables on first start. On an empty database it also
-seeds the historical rows from `src/full.csv`.
+The local Express server creates its tables on first start. On an empty
+database it also seeds the historical rows from `src/full.csv`.
 
 ```bash
 npm run dev        # API on :3001 + Vite on :5173  ->  open http://localhost:5173
@@ -21,8 +21,8 @@ npm run dev        # API on :3001 + Vite on :5173  ->  open http://localhost:517
 
 To copy the existing local SQLite database into an empty Supabase database,
 configure `.env`, stop the local app, and run `npm run migrate:supabase` once.
-The migration stops if either Supabase table already contains rows. For a
-single production server:
+The migration stops if either Supabase table already contains rows. To run the
+frontend and Node API together on a self-hosted Node server:
 
 ```bash
 npm run build && npm start     # http://localhost:3001
@@ -31,14 +31,60 @@ npm run build && npm start     # http://localhost:3001
 Requires Node 22.13+ (the one-time SQLite migration reads the local database
 with the built-in `node:sqlite`).
 
-## Deploying the frontend on Vercel
+## Deploying with Supabase Edge Functions and Vercel
 
-Vercel's Vite deployment serves the frontend files; it does not run the
-Express API in `server/index.js`. Host this Node API on a separate Node web
-service connected to the same Supabase database. Set `DATABASE_URL` and
-`WEB_ORIGIN` on that service. Set `VITE_API_BASE_URL` in Vercel to the API's
-public origin (without `/api`), then redeploy the frontend. The Vercel site
-origin in `WEB_ORIGIN` must exactly match the deployed site's origin.
+The production API is the Supabase Edge Function in `supabase/functions/api`.
+The original Express API remains available for local development; Vercel does
+not run it as a persistent Node server.
+
+1. Install and log in to the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), then link this folder to your project:
+
+   ```bash
+   supabase login
+   supabase link --project-ref <project-ref>
+   ```
+
+2. Apply the database schema and API RPC functions:
+
+   ```bash
+   supabase db push
+   ```
+
+3. Allow your deployed Vercel site to call the function and deploy it:
+
+   ```bash
+   supabase secrets set WEB_ORIGIN=https://your-project.vercel.app
+   supabase functions deploy api
+   ```
+
+   For multiple site origins, set `WEB_ORIGIN` to a comma-separated list. The
+   function uses Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY`; never put
+   that secret in a `VITE_` variable.
+   The app has no user sign-in today, so the function is publicly invokable,
+   matching the existing API. Add authentication and upload rate limits before
+   accepting untrusted public uploads.
+
+4. In Vercel project settings, add these environment variables and redeploy:
+
+   - `VITE_API_BASE_URL=https://<project-ref>.supabase.co/functions/v1`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY=<your Supabase publishable key>`
+
+   The frontend appends `/api` and each API route to that base URL. Confirm the
+   function is reachable at
+   `https://<project-ref>.supabase.co/functions/v1/api/health`.
+
+The Edge Function expects the Supabase migration to be applied before it is
+deployed. If the project database is empty, seed it using the configured
+`DATABASE_URL` and `npm run seed`; to move the existing SQLite database, use
+`npm run migrate:supabase` instead. Do not run both against a populated target.
+
+Supabase Edge Functions have a 2-second CPU limit and 256 MB memory limit.
+This API uses SQL to filter records, then reuses the app's JavaScript analytics
+over the filtered result. Test with your production-sized dataset; very large
+unfiltered analytics requests may need further SQL-side aggregation. Upload
+stages persist between requests, but each CSV is still parsed in one function
+invocation; the old Express 200 MB upload limit is not guaranteed on Edge
+Functions. Large CSVs need direct Storage upload and chunked processing.
 
 ## What is in the dashboard
 
@@ -121,12 +167,15 @@ twice never duplicates data.
 ## Project layout
 
 ```
-server/            Express API + SQLite
-  db.js            schema
+server/            Local Express API + Supabase PostgreSQL
+  db.js            local API database schema
   ingest.js        clean + store records (upsert)
   uploads.js       staged upload: inspect, edit, commit
   analytics.js     all statistics and chart aggregates
   query.js         cached filtering
+supabase/
+  migrations/      Edge API tables and SQL RPC functions
+  functions/api/   Supabase Edge Function API
 src/
   config/datasetConfig.js   the schema: columns, ranges, AQI bands, metrics
   components/ui|charts|layout|upload|map
@@ -142,7 +191,9 @@ match case-insensitively.
 
 ## API
 
-All analytics endpoints are `POST /api/<name>` with `{ filters, ...params }`.
+The local API uses `/api/<name>`; in production these routes are served by the
+Supabase function `api`. All analytics endpoints are `POST /api/<name>` with
+`{ filters, ...params }`.
 
 | Path | Purpose |
 |---|---|

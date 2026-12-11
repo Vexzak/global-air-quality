@@ -1,0 +1,4 @@
+project_id = "global-air-quality-analytics"
+
+[functions.api]
+verify_jwt = false

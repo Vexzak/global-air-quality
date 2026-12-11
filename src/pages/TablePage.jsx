@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { exportUrl } from '../api/client.js';
+import { downloadExport } from '../api/client.js';
 import { useApi } from '../hooks/useApi.js';
 import { useDebounced } from '../hooks/useSize.js';
 import { fmt, fmtDate } from '../lib/format.js';
@@ -90,6 +90,8 @@ export default function TablePage() {
   const [pageSize, setPageSize] = useState('50');
   const [dense, setDense] = useState('comfortable');
   const [visible, setVisible] = useState(() => COLUMNS.filter((c) => !c.hidden).map((c) => c.key));
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   const filterKey = JSON.stringify(filters);
   useEffect(() => setPage(1), [filterKey, debounced, sortKey, sortDir, pageSize]);
@@ -106,6 +108,17 @@ export default function TablePage() {
     }
   };
   const toggleColumn = (key, on) => setVisible((v) => (on ? COLUMNS.map((c) => c.key).filter((k) => v.includes(k) || k === key) : v.filter((k) => k !== key)));
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadExport(filters);
+    } catch (error) {
+      setExportError(error.message);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const rowH = dense === 'compact' ? 'py-1' : 'py-2.5';
   const from = data ? (data.total === 0 ? 0 : (data.page - 1) * data.pageSize + 1) : 0;
@@ -121,15 +134,17 @@ export default function TablePage() {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <ColumnMenu visible={visible} onChange={toggleColumn} />
-          <a
-            href={exportUrl(filters)}
-            download="air-quality-export.csv"
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 text-sm font-medium text-fg hover:bg-surface2"
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={exporting}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 text-sm font-medium text-fg hover:bg-surface2 disabled:opacity-60"
           >
             <IconDownload size={16} />
-            Export CSV
-          </a>
+            {exporting ? 'Preparing CSV…' : 'Export CSV'}
+          </button>
         </div>
+        {exportError && <p role="alert" className="w-full text-sm text-bad">{exportError}</p>}
       </Panel>
 
       <Panel className="px-4 py-2.5">
