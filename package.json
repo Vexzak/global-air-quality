@@ -10,14 +10,17 @@
     "build": "vite build",
     "start": "node server/index.js",
     "seed": "node server/seed.js",
+    "migrate:supabase": "node scripts/migrate-sqlite-to-supabase.js",
     "preview": "vite preview"
   },
   "dependencies": {
+    "dotenv": "^18.0.10",
     "express": "^4.22.3",
     "html-to-image": "^1.11.13",
     "leaflet": "^1.9.4",
     "leaflet.heat": "^1.0.1",
     "papaparse": "^5.4.1",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-leaflet": "^4.2.1",

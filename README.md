@@ -1,24 +1,35 @@
 # Global Air Quality Analytics
 
-A CSV analytics dashboard with a backend and database. Historical data lives in
-SQLite. Uploading a new CSV validates it, shows a preview, and **adds it to the
+A CSV analytics dashboard with a backend and database. Data lives in the
+PostgreSQL database for the configured Supabase project. Uploading a new CSV validates it, shows a preview, and **adds it to the
 stored data**; every chart, KPI, map and table then includes it.
 
 ## Run
 
 ```bash
 npm install
+```
+
+Before running, copy `.env.example` to `.env` and set `DATABASE_URL` to the
+PostgreSQL connection string from the Supabase project. Keep `.env` private.
+The server creates its tables on first start. On an empty database it also
+seeds the historical rows from `src/full.csv`.
+
+```bash
 npm run dev        # API on :3001 + Vite on :5173  ->  open http://localhost:5173
 ```
 
-On the first start the empty database is filled from `src/full.csv` (the
-historical data). For a single production server:
+To copy the existing local SQLite database into an empty Supabase database,
+configure `.env`, stop the local app, and run `npm run migrate:supabase` once.
+The migration stops if either Supabase table already contains rows. For a
+single production server:
 
 ```bash
 npm run build && npm start     # http://localhost:3001
 ```
 
-Requires Node 22.13+ (uses the built-in `node:sqlite`).
+Requires Node 22.13+ (the one-time SQLite migration reads the local database
+with the built-in `node:sqlite`).
 
 ## What is in the dashboard
 
@@ -89,8 +100,9 @@ twice never duplicates data.
 
 ## Data and storage
 
-- Database file: `data/air_quality.db` (git-ignored). Delete the `data/` folder
-  while the server is stopped to start over; it re-seeds from `src/full.csv`.
+- Supabase PostgreSQL stores uploaded rows and upload history. The old local
+  SQLite source at `data/air_quality.db` is git-ignored and used only by the
+  one-time migration command.
 - Country outlines for the choropleth are `public/data/countries.geo.json`
   (Natural Earth 1:110m, public domain): geometry only, no measurements. Remove
   the file and the Countries layer reports it cannot load; the other layers work.

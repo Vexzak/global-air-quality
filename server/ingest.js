@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { db } from './db.js';
+import { pool } from './db.js';
 import { invalidateCache } from './store.js';
 import { cleanRow, findMissingColumns, resolveHeaders } from '../src/utils/validation.js';
 
@@ -18,7 +18,7 @@ export const SKIP_REASONS = ['invalid date', 'invalid coordinates', 'AQI out of 
  * are updated with the new values, so adding this year's file extends the past
  * data and corrects overlaps instead of duplicating them.
  */
-export function ingestCsvText(text, filename = 'upload.csv') {
+export async function ingestCsvText(text, filename = 'upload.csv') {
   // Normalise line endings first: files with mixed CRLF/LF endings otherwise
   // make PapaParse's auto-detection merge several rows into one.
   const parsed = Papa.parse(text.replace(/\r\n?/g, '\n'), { header: true, skipEmptyLines: 'greedy', newline: '\n' });
@@ -56,14 +56,14 @@ export function ingestCsvText(text, filename = 'upload.csv') {
  * Write cleaned records. `skipped` is a { reason: count } map recorded in the
  * upload history. Rows with an existing (station_id, date) are updated.
  */
-export function storeRecords(clean, { filename, received, skipped = {} }) {
+export async function storeRecords(clean, { filename, received, skipped = {} }) {
   const skippedTotal = Object.values(skipped).reduce((a, b) => a + b, 0);
-  const find = db.prepare('SELECT 1 FROM measurements WHERE station_id = ? AND date = ?');
-  const upsert = db.prepare(`
+  const client = await pool.connect();
+  const upsert = `
     INSERT INTO measurements
       (date, city, country, continent, station_id, latitude, longitude, so2, no2, o3, co, pm25, pm10,
        aqi, temperature, humidity, wind_speed, upload_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
     ON CONFLICT (station_id, date) DO UPDATE SET
       city = excluded.city, country = excluded.country, continent = excluded.continent,
       latitude = excluded.latitude, longitude = excluded.longitude,
@@ -71,37 +71,37 @@ export function storeRecords(clean, { filename, received, skipped = {} }) {
       pm25 = excluded.pm25, pm10 = excluded.pm10, aqi = excluded.aqi,
       temperature = excluded.temperature, humidity = excluded.humidity,
       wind_speed = excluded.wind_speed, upload_id = excluded.upload_id
-  `);
+    RETURNING (xmax = 0) AS inserted`;
 
   let inserted = 0;
   let updated = 0;
   let uploadId = null;
 
-  db.exec('BEGIN');
+  await client.query('BEGIN');
   try {
-    uploadId = Number(
-      db
-        .prepare(
-          `INSERT INTO uploads (filename, uploaded_at, rows_received, rows_inserted, rows_updated, rows_skipped, skipped_detail)
-           VALUES (?, ?, ?, 0, 0, ?, ?)`,
-        )
-        .run(filename, new Date().toISOString(), received, skippedTotal, JSON.stringify(skipped)).lastInsertRowid,
+    const upload = await client.query(
+      `INSERT INTO uploads (filename, uploaded_at, rows_received, rows_inserted, rows_updated, rows_skipped, skipped_detail)
+       VALUES ($1, $2, $3, 0, 0, $4, $5::jsonb) RETURNING id`,
+      [filename, new Date().toISOString(), received, skippedTotal, JSON.stringify(skipped)],
     );
+    uploadId = Number(upload.rows[0].id);
     for (const r of clean) {
-      if (find.get(r.stationId, r.date)) updated += 1;
-      else inserted += 1;
-      upsert.run(
+      const result = await client.query(upsert, [
         r.date, r.city, r.country, r.continent, r.stationId, r.latitude, r.longitude,
         r.so2, r.no2, r.o3, r.co, r.pm25, r.pm10, r.aqi, r.temperature, r.humidity, r.windSpeed, uploadId,
-      );
+      ]);
+      if (result.rows[0].inserted) inserted += 1;
+      else updated += 1;
     }
-    db.prepare('UPDATE uploads SET rows_inserted = ?, rows_updated = ? WHERE id = ?').run(inserted, updated, uploadId);
-    db.exec('COMMIT');
+    await client.query('UPDATE uploads SET rows_inserted = $1, rows_updated = $2 WHERE id = $3', [inserted, updated, uploadId]);
+    await client.query('COMMIT');
   } catch (error) {
-    db.exec('ROLLBACK');
+    await client.query('ROLLBACK');
     throw error;
+  } finally {
+    client.release();
   }
 
-  invalidateCache();
+  await invalidateCache();
   return { uploadId, filename, received, inserted, updated, skipped, skippedTotal };
 }

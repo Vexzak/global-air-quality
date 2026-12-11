@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import Papa from 'papaparse';
-import { db } from './db.js';
+import { pool } from './db.js';
 import { IngestError, SKIP_REASONS, storeRecords } from './ingest.js';
 import { COLUMN_NAMES, FIELD_SPECS, OPTIONAL_COLUMN_NAMES } from '../src/config/datasetConfig.js';
 import { cleanRow, normalizeHeader, resolveHeaders, toDateISO, toNumber } from '../src/utils/validation.js';
@@ -107,10 +107,10 @@ function scan(stage) {
 }
 
 /** Duplicates inside the file and overlap with what is already stored. */
-function planWrites(stage) {
+async function planWrites(stage) {
   const problem = new Set(stage.problemRows);
-  const find = db.prepare('SELECT 1 FROM measurements WHERE station_id = ? AND date = ?');
   const seen = new Set();
+  const keys = [];
   let duplicatesInFile = 0;
   let willInsert = 0;
   let willUpdate = 0;
@@ -124,9 +124,29 @@ function planWrites(stage) {
       return;
     }
     seen.add(key);
-    if (find.get(station, date)) willUpdate += 1;
-    else willInsert += 1;
+    keys.push([station, date]);
   });
+  const existing = new Set();
+  for (let offset = 0; offset < keys.length; offset += 500) {
+    const batch = keys.slice(offset, offset + 500);
+    const values = [];
+    const placeholders = batch.map(([station, date], i) => {
+      values.push(station, date);
+      return `($${i * 2 + 1}, $${i * 2 + 2}::date)`;
+    });
+    const result = await pool.query(
+      `SELECT station_id, date FROM measurements WHERE (station_id, date) IN (VALUES ${placeholders.join(',')})`,
+      values,
+    );
+    for (const row of result.rows) {
+      const iso = row.date instanceof Date ? row.date.toISOString().slice(0, 10) : String(row.date).slice(0, 10);
+      existing.add(`${row.station_id}|${iso}`);
+    }
+  }
+  for (const [station, date] of keys) {
+    if (existing.has(`${station}|${date}`)) willUpdate += 1;
+    else willInsert += 1;
+  }
   return { duplicatesInFile, willInsert, willUpdate };
 }
 
@@ -143,9 +163,9 @@ function preview(stage) {
   return { columns, rows };
 }
 
-export function buildReport(stage) {
+export async function buildReport(stage) {
   const { blanks, invalid } = scan(stage);
-  const plan = planWrites(stage);
+  const plan = await planWrites(stage);
   const problemRowCount = stage.problemRows.length;
   return {
     token: stage.token,
@@ -169,7 +189,7 @@ export function buildReport(stage) {
 /* ----------------------------------------------------------------- lifecycle */
 
 /** Parse a CSV and stage it. Throws IngestError for files that cannot be used at all. */
-export function stageUpload(text, filename) {
+export async function stageUpload(text, filename) {
   const parsed = Papa.parse(text.replace(/\r\n?/g, '\n'), { header: true, skipEmptyLines: 'greedy', newline: '\n' });
   const fields = parsed.meta.fields || [];
   if (fields.length === 0 || parsed.data.length === 0) throw new IngestError('The CSV appears to be empty.');
@@ -208,7 +228,7 @@ export function stageUpload(text, filename) {
     touched: Date.now(),
   };
   stages.set(stage.token, stage);
-  return buildReport(stage);
+  return await buildReport(stage);
 }
 
 /** Rows with problems, with just the columns the editor needs. */
@@ -243,7 +263,7 @@ export function problemPage(stage, offset = 0, limit = 50) {
 }
 
 /** Apply manual edits ({ row (1-based), key, value }) and bulk fills ({ key, value } for blank cells). */
-export function applyEdits(stage, { edits = [], fills = [] }) {
+export async function applyEdits(stage, { edits = [], fills = [] }) {
   for (const edit of edits) {
     const spec = SPEC_BY_KEY[edit.key];
     const row = stage.rows[Number(edit.row) - 1];
@@ -256,10 +276,10 @@ export function applyEdits(stage, { edits = [], fills = [] }) {
     const column = stage.headerMap[spec.key];
     for (const row of stage.rows) if (isBlank(row[column])) row[column] = String(fill.value);
   }
-  return buildReport(stage);
+  return await buildReport(stage);
 }
 
-export function commitStage(stage, { removeUnknownColumns = false, skipProblemRows = false } = {}) {
+export async function commitStage(stage, { removeUnknownColumns = false, skipProblemRows = false } = {}) {
   scan(stage);
   if (stage.unrecognized.length > 0 && !removeUnknownColumns) {
     throw new IngestError('Unrecognized columns must be removed before continuing.', { code: 'unrecognized-columns' });
@@ -292,7 +312,7 @@ export function commitStage(stage, { removeUnknownColumns = false, skipProblemRo
     clean.push(result.record);
   });
 
-  const result = storeRecords(clean, { filename: stage.filename, received: stage.rows.length, skipped });
+  const result = await storeRecords(clean, { filename: stage.filename, received: stage.rows.length, skipped });
   discardStage(stage.token);
   return { ...result, removedColumns: removeUnknownColumns ? stage.unrecognized : [] };
 }

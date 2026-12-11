@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { DB_PATH } from './db.js';
-import { getDataset, getRecords } from './store.js';
+import { initDb, pool } from './db.js';
+import { getDataset, getRecords, loadStore } from './store.js';
 import { filtered } from './query.js';
 import { IngestError } from './ingest.js';
 import { seedIfEmpty } from './seed.js';
@@ -43,6 +43,7 @@ app.use(express.json({ limit: '20mb' }));
 
 const api = express.Router();
 api.get('/health', (_req, res) => res.json({ ok: true }));
+const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
 /** Whole stored dataset: summary, filter options and recent upload history. */
 api.get('/dataset', (_req, res) => res.json(getDataset()));
@@ -105,22 +106,22 @@ api.get('/export', (req, res) => {
 
 /* ---- staged uploads -------------------------------------------------------- */
 
-api.post('/uploads', express.text({ type: ['text/csv', 'text/plain'], limit: '200mb' }), (req, res) => {
+api.post('/uploads', express.text({ type: ['text/csv', 'text/plain'], limit: '200mb' }), asyncRoute(async (req, res) => {
   if (typeof req.body !== 'string' || req.body.trim() === '') throw new IngestError('No CSV content was received.');
   const filename = String(req.query.filename || 'upload.csv').slice(0, 200);
-  res.json(stageUpload(req.body, filename));
-});
-api.get('/uploads/:token', (req, res) => res.json(buildReport(getStage(req.params.token))));
+  res.json(await stageUpload(req.body, filename));
+}));
+api.get('/uploads/:token', asyncRoute(async (req, res) => res.json(await buildReport(getStage(req.params.token)))));
 api.get('/uploads/:token/problems', (req, res) => {
   const offset = Math.max(0, Number(req.query.offset) || 0);
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   res.json(problemPage(getStage(req.params.token), offset, limit));
 });
-api.post('/uploads/:token/edits', (req, res) => res.json(applyEdits(getStage(req.params.token), req.body || {})));
-api.post('/uploads/:token/commit', (req, res) => {
-  const result = commitStage(getStage(req.params.token), req.body || {});
+api.post('/uploads/:token/edits', asyncRoute(async (req, res) => res.json(await applyEdits(getStage(req.params.token), req.body || {}))));
+api.post('/uploads/:token/commit', asyncRoute(async (req, res) => {
+  const result = await commitStage(getStage(req.params.token), req.body || {});
   res.json({ ingest: result, dataset: getDataset() });
-});
+}));
 api.delete('/uploads/:token', (req, res) => {
   discardStage(req.params.token);
   res.json({ ok: true });
@@ -145,6 +146,15 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-seedIfEmpty();
-getRecords();
-app.listen(PORT, () => console.log(`[api] listening on http://localhost:${PORT}  (db: ${DB_PATH})`));
+async function start() {
+  await initDb();
+  await seedIfEmpty();
+  await loadStore();
+  app.listen(PORT, () => console.log(`[api] listening on http://localhost:${PORT} (Supabase PostgreSQL)`));
+}
+
+start().catch(async (error) => {
+  console.error('[api] failed to start:', error);
+  await pool.end();
+  process.exitCode = 1;
+});
