@@ -81,7 +81,12 @@ deployed. If the project database is empty, seed it using the configured
 Supabase Edge Functions have a 2-second CPU limit and 256 MB memory limit.
 This API uses SQL to filter records, then reuses the app's JavaScript analytics
 over the filtered result. Test with your production-sized dataset; very large
-unfiltered analytics requests may need further SQL-side aggregation. Upload
+unfiltered analytics requests may need further SQL-side aggregation. The
+measurement RPC reads records in indexed, 5,000-row batches with a 30-second
+per-batch database statement budget. Successful dataset and analytics responses
+are cached in the browser and function worker for up to 60 seconds; committing
+an upload clears the browser cache. These caches do not change the Edge
+Function CPU limit. Upload
 stages persist between requests, but each CSV is still parsed in one function
 invocation; the old Express 200 MB upload limit is not guaranteed on Edge
 Functions. Large CSVs need direct Storage upload and chunked processing.

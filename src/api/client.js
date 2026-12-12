@@ -2,7 +2,32 @@
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '';
+const API_CACHE_TTL_MS = 60_000;
+const MAX_API_CACHE_ENTRIES = 30;
+const responseCache = new Map();
 const apiUrl = (path) => `${API_BASE}/api${path}`;
+
+function cacheKey(url, options) {
+  return `${options.method || 'GET'}:${url}:${options.body || ''}`;
+}
+
+function getCached(key) {
+  const cached = responseCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    responseCache.delete(key);
+    return null;
+  }
+  return cached.value;
+}
+
+function setCached(key, value) {
+  responseCache.delete(key);
+  responseCache.set(key, { value, expiresAt: Date.now() + API_CACHE_TTL_MS });
+  while (responseCache.size > MAX_API_CACHE_ENTRIES) {
+    responseCache.delete(responseCache.keys().next().value);
+  }
+}
 
 async function fetchApi(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -34,9 +59,17 @@ function network(error) {
   return error;
 }
 
-async function call(url, options) {
+async function call(url, options, cacheResponse = false) {
+  const key = cacheResponse ? cacheKey(url, options) : null;
+  if (key) {
+    const cached = getCached(key);
+    if (cached !== null) return cached;
+  }
+
   try {
-    return await parse(await fetchApi(url, options));
+    const body = await parse(await fetchApi(url, options));
+    if (key) setCached(key, body);
+    return body;
   } catch (error) {
     throw network(error);
   }
@@ -51,10 +84,10 @@ const json = (body, extra = {}) => ({
 
 /** POST an analytics request, e.g. post('/overview', { filters }). */
 export function post(path, body, signal) {
-  return call(apiUrl(path), json(body, { signal }));
+  return call(apiUrl(path), json(body, { signal }), true);
 }
 
-export const getDataset = () => call(apiUrl('/dataset'));
+export const getDataset = () => call(apiUrl('/dataset'), {}, true);
 
 /* ---- staged uploads -------------------------------------------------------- */
 
@@ -66,7 +99,11 @@ export const stageUpload = (file) =>
   });
 export const getProblems = (token, offset = 0, limit = 50) => call(apiUrl(`/uploads/${token}/problems?offset=${offset}&limit=${limit}`));
 export const saveEdits = (token, payload) => call(apiUrl(`/uploads/${token}/edits`), json(payload));
-export const commitUpload = (token, options) => call(apiUrl(`/uploads/${token}/commit`), json(options));
+export const commitUpload = async (token, options) => {
+  const result = await call(apiUrl(`/uploads/${token}/commit`), json(options));
+  responseCache.clear();
+  return result;
+};
 export const cancelUpload = (token) => call(apiUrl(`/uploads/${token}`), { method: 'DELETE' }).catch(() => null);
 
 /** Download the filtered records as CSV, including the Supabase API key header when configured. */

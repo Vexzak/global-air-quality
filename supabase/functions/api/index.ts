@@ -38,6 +38,7 @@ const db = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 type MeasurementRecord = Record<string, unknown>;
+type MeasurementPageRow = MeasurementRecord & { date: string; stationId: string };
 type ApiFilters = {
   startDate: string;
   endDate: string;
@@ -50,7 +51,8 @@ type ApiFilters = {
   categories: string[];
 };
 type AnalyticsHandler = (records: MeasurementRecord[], params: Record<string, unknown>) => unknown | Promise<unknown>;
-const RECORD_CACHE_TTL_MS = 5000;
+const RECORD_CACHE_TTL_MS = 60_000;
+const MEASUREMENT_PAGE_SIZE = 5000;
 const recordCache = new Map<string, { records: MeasurementRecord[]; createdAt: number }>();
 const pendingRecords = new Map<string, Promise<MeasurementRecord[]>>();
 let activeCacheKey = '';
@@ -88,6 +90,10 @@ function routePath(url: URL): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isMeasurementPageRow(value: unknown): value is MeasurementPageRow {
+  return isRecord(value) && typeof value.date === 'string' && typeof value.stationId === 'string';
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
@@ -139,9 +145,34 @@ async function getFilteredRecords(filters: unknown): Promise<MeasurementRecord[]
   activeCacheKey = key;
   recordCache.clear();
   const loading = (async () => {
-    const { data, error } = await db.rpc('api_filtered_measurements', { p_filters: normalized });
-    if (error) throw error;
-    const rows = Array.isArray(data) ? data : [];
+    const rows: MeasurementPageRow[] = [];
+    let afterDate = '0001-01-01';
+    let afterStationId = '';
+    while (true) {
+      const { data, error } = await db.rpc('api_filtered_measurement_page_json', {
+        p_filters: normalized,
+        p_after_date: afterDate,
+        p_after_station_id: afterStationId,
+        p_page_size: MEASUREMENT_PAGE_SIZE,
+      });
+      if (error) throw error;
+      const pageData: unknown[] = Array.isArray(data) ? data : [];
+      const page: MeasurementPageRow[] = [];
+      for (const row of pageData) {
+        if (!isMeasurementPageRow(row)) throw new Error('The database returned an invalid measurement page.');
+        page.push(row);
+      }
+      rows.push(...page);
+      if (page.length < MEASUREMENT_PAGE_SIZE) break;
+
+      const last = page[page.length - 1];
+      if (last.date === afterDate && last.stationId === afterStationId) {
+        throw new Error('The measurement page cursor did not advance.');
+      }
+      afterDate = last.date;
+      afterStationId = last.stationId;
+    }
+
     const records = normalized.categories.length > 0
       ? applyFilters(rows, { categories: normalized.categories })
       : rows;
