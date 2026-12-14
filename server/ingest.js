@@ -12,6 +12,7 @@ export class IngestError extends Error {
 }
 
 export const SKIP_REASONS = ['invalid date', 'invalid coordinates', 'AQI out of range', 'no valid numeric values', 'duplicate station/date'];
+const INSERT_BATCH_SIZE = 500;
 
 /**
  * Parse, clean and store CSV text. Rows whose (station_id, date) already exist
@@ -59,19 +60,15 @@ export async function ingestCsvText(text, filename = 'upload.csv') {
 export async function storeRecords(clean, { filename, received, skipped = {} }) {
   const skippedTotal = Object.values(skipped).reduce((a, b) => a + b, 0);
   const client = await pool.connect();
-  const upsert = `
-    INSERT INTO measurements
-      (date, city, country, continent, station_id, latitude, longitude, so2, no2, o3, co, pm25, pm10,
-       aqi, temperature, humidity, wind_speed, upload_id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-    ON CONFLICT (station_id, date) DO UPDATE SET
+  const columns = `(date, city, country, continent, station_id, latitude, longitude, so2, no2, o3, co, pm25, pm10,
+       aqi, temperature, humidity, wind_speed, upload_id)`;
+  const conflictUpdate = `ON CONFLICT (station_id, date) DO UPDATE SET
       city = excluded.city, country = excluded.country, continent = excluded.continent,
       latitude = excluded.latitude, longitude = excluded.longitude,
       so2 = excluded.so2, no2 = excluded.no2, o3 = excluded.o3, co = excluded.co,
       pm25 = excluded.pm25, pm10 = excluded.pm10, aqi = excluded.aqi,
       temperature = excluded.temperature, humidity = excluded.humidity,
-      wind_speed = excluded.wind_speed, upload_id = excluded.upload_id
-    RETURNING (xmax = 0) AS inserted`;
+      wind_speed = excluded.wind_speed, upload_id = excluded.upload_id`;
 
   let inserted = 0;
   let updated = 0;
@@ -85,13 +82,28 @@ export async function storeRecords(clean, { filename, received, skipped = {} }) 
       [filename, new Date().toISOString(), received, skippedTotal, JSON.stringify(skipped)],
     );
     uploadId = Number(upload.rows[0].id);
-    for (const r of clean) {
-      const result = await client.query(upsert, [
-        r.date, r.city, r.country, r.continent, r.stationId, r.latitude, r.longitude,
-        r.so2, r.no2, r.o3, r.co, r.pm25, r.pm10, r.aqi, r.temperature, r.humidity, r.windSpeed, uploadId,
-      ]);
-      if (result.rows[0].inserted) inserted += 1;
-      else updated += 1;
+    for (let offset = 0; offset < clean.length; offset += INSERT_BATCH_SIZE) {
+      const batch = clean.slice(offset, offset + INSERT_BATCH_SIZE);
+      const values = [];
+      const tuples = batch.map((r) => {
+        const rowValues = [
+          r.date, r.city, r.country, r.continent, r.stationId, r.latitude, r.longitude,
+          r.so2, r.no2, r.o3, r.co, r.pm25, r.pm10, r.aqi, r.temperature, r.humidity, r.windSpeed, uploadId,
+        ];
+        return `(${rowValues.map((value) => {
+          values.push(value);
+          return `$${values.length}`;
+        }).join(', ')})`;
+      });
+      const result = await client.query(
+        `INSERT INTO measurements ${columns} VALUES ${tuples.join(', ')} ${conflictUpdate}
+         RETURNING (xmax = 0) AS inserted`,
+        values,
+      );
+      for (const row of result.rows) {
+        if (row.inserted) inserted += 1;
+        else updated += 1;
+      }
     }
     await client.query('UPDATE uploads SET rows_inserted = $1, rows_updated = $2 WHERE id = $3', [inserted, updated, uploadId]);
     await client.query('COMMIT');

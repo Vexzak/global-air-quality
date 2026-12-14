@@ -2,23 +2,26 @@ import React, { useEffect, useMemo } from 'react';
 import L from 'leaflet';
 import { GeoJSON, useMap } from 'react-leaflet';
 
-/** Heat layer (leaflet.heat is a script that needs the global `L`, so it loads on demand). */
-export function HeatLayer({ points, gradient }) {
+/** Load the canvas heat layer only when the user selects it. */
+export function HeatLayer({ points, gradient, onError }) {
   const map = useMap();
   useEffect(() => {
     let layer = null;
     let cancelled = false;
-    window.L = window.L || L;
-    import('leaflet.heat').then(() => {
-      if (cancelled || !L.heatLayer) return;
-      layer = L.heatLayer(points, { radius: 34, blur: 24, maxZoom: 6, max: 1, minOpacity: 0.35, gradient });
-      layer.addTo(map);
-    });
+    import('leaflet.heat')
+      .then(({ HeatLayer: LeafletHeatLayer }) => {
+        if (cancelled) return;
+        layer = new LeafletHeatLayer(points, { radius: 34, blur: 24, maxZoom: 6, max: 1, minOpacity: 0.35, gradient });
+        layer.addTo(map);
+      })
+      .catch((error) => {
+        if (!cancelled) onError(error instanceof Error ? error : new Error(String(error)));
+      });
     return () => {
       cancelled = true;
       if (layer) map.removeLayer(layer);
     };
-  }, [map, points, gradient]);
+  }, [map, points, gradient, onError]);
   return null;
 }
 

@@ -5,21 +5,21 @@ import { initDb, pool } from './db.js';
 import { ingestCsvText } from './ingest.js';
 
 /**
- * Loads the historical dataset (src/full.csv) into an empty database.
+ * Loads the built-in 2020 baseline (src/demo.csv) into an empty database.
  * Run automatically on first start, or manually with `npm run seed`.
- * This is the user's own data, not generated sample data.
+ * The file is the 2020 slice of src/full.csv.
  */
-const SEED_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'full.csv');
+const SEED_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo.csv');
 
 export async function seedIfEmpty() {
   const { rows } = await pool.query('SELECT COUNT(*) AS n FROM measurements');
   if (Number(rows[0].n) > 0) return null;
   if (!fs.existsSync(SEED_FILE)) {
-    console.log('[seed] Database is empty and no src/full.csv found. Upload a CSV to begin.');
+    console.log('[seed] Database is empty and no src/demo.csv found. Upload a CSV to begin.');
     return null;
   }
-  console.log('[seed] Empty database - importing historical data from src/full.csv ...');
-  const result = await ingestCsvText(fs.readFileSync(SEED_FILE, 'utf8'), 'full.csv');
+  console.log('[seed] Empty database - importing the 2020 baseline from src/demo.csv ...');
+  const result = await ingestCsvText(fs.readFileSync(SEED_FILE, 'utf8'), 'air_quality_2020.csv');
   console.log(`[seed] Imported ${result.inserted.toLocaleString()} rows (${result.skippedTotal} skipped).`);
   return result;
 }

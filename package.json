@@ -10,6 +10,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "seed": "node server/seed.js",
+    "demo:generate": "node scripts/generate-demo.js",
+    "demo:reset": "node scripts/reset-demo.js",
     "migrate:supabase": "node scripts/migrate-sqlite-to-supabase.js",
     "preview": "vite preview"
   },

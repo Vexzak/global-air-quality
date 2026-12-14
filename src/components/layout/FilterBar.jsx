@@ -122,7 +122,8 @@ export default function FilterBar() {
                 }`}
               >
                 <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: c.color }} aria-hidden="true" />
-                {c.label}
+                <span>{c.label}</span>
+                <span className="text-fg3">({c.min}–{c.max})</span>
               </button>
             );
           })}

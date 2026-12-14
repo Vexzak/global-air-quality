@@ -13,11 +13,30 @@ npm install
 Before running, copy `.env.example` to `.env` and set `DATABASE_URL` to the
 PostgreSQL connection string from the Supabase project. Keep `.env` private.
 The local Express server creates its tables on first start. On an empty
-database it also seeds the historical rows from `src/full.csv`.
+database it also automatically seeds the 20,834-row 2020 baseline from
+`src/demo.csv` (the 2020 slice of `src/full.csv`).
 
 ```bash
 npm run dev        # API on :3001 + Vite on :5173  ->  open http://localhost:5173
 ```
+
+Generate the built-in 2020 baseline and five yearly upload files for 2021–2025
+from `src/full.csv` with:
+
+```bash
+npm run demo:generate
+```
+
+The yearly files are written to `yearly-csv/`. The 2020 baseline loads
+automatically whenever the measurements table is empty. To replace existing
+database data with that baseline:
+
+```bash
+npm run demo:reset
+```
+
+This reset is explicit and requires confirmation before deleting existing
+measurements and upload history.
 
 To copy the existing local SQLite database into an empty Supabase database,
 configure `.env`, stop the local app, and run `npm run migrate:supabase` once.
@@ -166,8 +185,8 @@ twice never duplicates data.
 - Country outlines for the choropleth are `public/data/countries.geo.json`
   (Natural Earth 1:110m, public domain): geometry only, no measurements. Remove
   the file and the Countries layer reports it cannot load; the other layers work.
-- No sample or benchmark data is generated anywhere. Every number comes from
-  uploaded CSV rows.
+- No sample or benchmark data is generated. Every number comes from CSV rows:
+  the built-in 2020 baseline and any files the user uploads.
 
 ## Project layout
 

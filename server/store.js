@@ -8,17 +8,13 @@ let version = 0;
 
 export function getVersion() { return version; }
 
-function asISODate(value) {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
-}
-
 export async function loadStore() {
   const [measurementResult, uploadResult] = await Promise.all([
-    pool.query('SELECT * FROM measurements ORDER BY date, station_id'),
+    pool.query('SELECT *, date::text AS date_iso FROM measurements ORDER BY date, station_id'),
     pool.query('SELECT * FROM uploads ORDER BY id DESC LIMIT 20'),
   ]);
   records = measurementResult.rows.map((r) => {
-    const date = asISODate(r.date);
+    const date = r.date_iso;
     return {
       date,
       timestamp: new Date(date).getTime(),

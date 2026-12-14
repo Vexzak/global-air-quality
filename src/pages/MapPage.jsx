@@ -22,7 +22,7 @@ const LAYERS = [
 ];
 
 function Legend({ meta, metric, layer, domain }) {
-  const { theme } = useTheme();
+  const { theme, chrome } = useTheme();
   if (!domain) return null;
   const categorical = metric === 'aqi' && layer === 'markers';
   return (
@@ -48,6 +48,16 @@ function Legend({ meta, metric, layer, domain }) {
             <span>{fmt(domain.min, meta.decimals)}</span>
             <span>{fmt(domain.max, meta.decimals)}</span>
           </div>
+          {layer === 'choropleth' && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-fg2">
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full border"
+                style={{ backgroundColor: chrome.text, borderColor: chrome.surface }}
+                aria-hidden="true"
+              />
+              Monitoring station locations
+            </div>
+          )}
         </>
       )}
     </div>
@@ -59,6 +69,7 @@ export default function MapPage() {
   const { theme, chrome } = useTheme();
   const [metric, setMetric] = useState('aqi');
   const [layer, setLayer] = useState('markers');
+  const [heatError, setHeatError] = useState(null);
   const [geo, setGeo] = useState({ status: 'idle', data: null, error: null });
   const meta = metricMeta(metric);
 
@@ -133,7 +144,15 @@ export default function MapPage() {
           <Select label="Measure" value={metric} onChange={setMetric} options={METRIC_OPTIONS} info={<TermInfo id={metric} />} />
           <div>
             <p className="mb-1 text-xs font-medium text-fg2">Layer</p>
-            <Segmented label="Map layer" value={layer} onChange={setLayer} options={LAYERS} />
+            <Segmented
+              label="Map layer"
+              value={layer}
+              onChange={(value) => {
+                setLayer(value);
+                setHeatError(null);
+              }}
+              options={LAYERS}
+            />
           </div>
           <ChartInfo id={{ markers: 'map-markers', heat: 'map-heat', choropleth: 'map-choropleth' }[layer]} align="left" className="pb-0.5" />
           <p className="text-xs text-fg2 sm:ml-auto sm:max-w-sm">Click a marker or country to filter every view to it; click again to clear. The date and category filters also apply here.</p>
@@ -166,7 +185,20 @@ export default function MapPage() {
                     </CircleMarker>
                   );
                 })}
-              {layer === 'heat' && heatPoints.length > 0 && <HeatLayer points={heatPoints} gradient={gradient} />}
+              {layer === 'heat' && heatPoints.length > 0 && <HeatLayer points={heatPoints} gradient={gradient} onError={setHeatError} />}
+              {layer === 'heat' &&
+                data?.locations
+                  .filter((loc) => filters.city === loc.city)
+                  .map((loc) => (
+                    <CircleMarker
+                      key={`selected-${loc.stationId}`}
+                      center={[loc.lat, loc.lon]}
+                      pane="markerPane"
+                      radius={8}
+                      pathOptions={{ color: chrome.surface, weight: 2, fillColor: '#dc2626', fillOpacity: 1 }}
+                      interactive={false}
+                    />
+                  ))}
               {layer === 'choropleth' && geo.status === 'ready' && choro && <Choropleth geo={geo.data} styleFor={styleFor} onEach={onEach} styleKey={styleKey} />}
               {layer === 'choropleth' && geo.status === 'ready' &&
                 data?.locations.map((loc) => (
@@ -194,6 +226,11 @@ export default function MapPage() {
               <div className="absolute inset-0 z-[600] flex items-center justify-center bg-surface/85">
                 <EmptyBlock title="No locations to map" message="No records match the date and category filters." />
               </div>
+            )}
+            {layer === 'heat' && heatError && (
+              <p role="alert" className="absolute left-3 right-3 top-3 z-[600] rounded-lg border border-bad bg-surface/95 p-3 text-sm text-bad shadow-card">
+                Could not load the heatmap: {heatError.message}
+              </p>
             )}
             {q.refreshing && <span className="absolute right-3 top-3 z-[500] rounded-md bg-surface/95 px-2 py-1 text-xs text-fg2 shadow-card" role="status">Updating…</span>}
           </div>
